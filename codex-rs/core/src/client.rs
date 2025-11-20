@@ -276,6 +276,17 @@ impl ModelClient {
         };
 
         let mut payload_json = serde_json::to_value(&payload)?;
+
+        if let Some(extra) = &self.provider.extra_body {
+            if let Some(payload_obj) = payload_json.as_object_mut() {
+                if let Some(extra_obj) = extra.as_object() {
+                    for (k, v) in extra_obj.iter() {
+                        payload_obj.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+        }
+
         if azure_workaround {
             attach_item_ids(&mut payload_json, &input_with_instructions);
         }
@@ -1246,6 +1257,7 @@ mod tests {
             query_params: None,
             http_headers: None,
             env_http_headers: None,
+        extra_body: None,
             request_max_retries: Some(0),
             stream_max_retries: Some(0),
             stream_idle_timeout_ms: Some(1000),
@@ -1310,6 +1322,7 @@ mod tests {
             query_params: None,
             http_headers: None,
             env_http_headers: None,
+        extra_body: None,
             request_max_retries: Some(0),
             stream_max_retries: Some(0),
             stream_idle_timeout_ms: Some(1000),
@@ -1347,6 +1360,7 @@ mod tests {
             query_params: None,
             http_headers: None,
             env_http_headers: None,
+        extra_body: None,
             request_max_retries: Some(0),
             stream_max_retries: Some(0),
             stream_idle_timeout_ms: Some(1000),
@@ -1386,6 +1400,7 @@ mod tests {
             query_params: None,
             http_headers: None,
             env_http_headers: None,
+        extra_body: None,
             request_max_retries: Some(0),
             stream_max_retries: Some(0),
             stream_idle_timeout_ms: Some(1000),
@@ -1421,6 +1436,7 @@ mod tests {
             query_params: None,
             http_headers: None,
             env_http_headers: None,
+        extra_body: None,
             request_max_retries: Some(0),
             stream_max_retries: Some(0),
             stream_idle_timeout_ms: Some(1000),
@@ -1456,6 +1472,7 @@ mod tests {
             query_params: None,
             http_headers: None,
             env_http_headers: None,
+        extra_body: None,
             request_max_retries: Some(0),
             stream_max_retries: Some(0),
             stream_idle_timeout_ms: Some(1000),
@@ -1560,6 +1577,7 @@ mod tests {
                 query_params: None,
                 http_headers: None,
                 env_http_headers: None,
+        extra_body: None,
                 request_max_retries: Some(0),
                 stream_max_retries: Some(0),
                 stream_idle_timeout_ms: Some(1000),

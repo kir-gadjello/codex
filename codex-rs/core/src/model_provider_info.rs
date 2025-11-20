@@ -12,6 +12,7 @@ use crate::error::CodexErr;
 use codex_app_server_protocol::AuthMode;
 use serde::Deserialize;
 use serde::Serialize;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::env::VarError;
 use std::time::Duration;
@@ -78,6 +79,11 @@ pub struct ModelProviderInfo {
     /// value is empty, the header will not be included in the request.
     pub env_http_headers: Option<HashMap<String, String>>,
 
+    /// Arbitrary JSON object to shallow-merge into the top-level request body (chat/completions or /responses).
+    /// Enables provider-specific extensions like Anthropic `thinking: { type: "enabled", budget_tokens: N }`.
+    #[serde(default)]
+    pub extra_body: Option<Value>,
+
     /// Maximum number of times to retry a failed HTTP request to this provider.
     pub request_max_retries: Option<u64>,
 
@@ -94,6 +100,27 @@ pub struct ModelProviderInfo {
     /// and API key (if needed) comes from the "env_key" environment variable.
     #[serde(default)]
     pub requires_openai_auth: bool,
+}
+
+impl Default for ModelProviderInfo {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            base_url: None,
+            env_key: None,
+            env_key_instructions: None,
+            experimental_bearer_token: None,
+            wire_api: WireApi::default(),
+            query_params: None,
+            http_headers: None,
+            env_http_headers: None,
+            extra_body: None,
+            request_max_retries: None,
+            stream_max_retries: None,
+            stream_idle_timeout_ms: None,
+            requires_openai_auth: false,
+        }
+    }
 }
 
 impl ModelProviderInfo {
@@ -355,6 +382,7 @@ pub fn built_in_model_providers() -> HashMap<String, ModelProviderInfo> {
                 stream_max_retries: None,
                 stream_idle_timeout_ms: None,
                 requires_openai_auth: true,
+                extra_body: None,
             },
         ),
         (
@@ -402,6 +430,7 @@ pub fn create_oss_provider_with_base_url(base_url: &str, wire_api: WireApi) -> M
         query_params: None,
         http_headers: None,
         env_http_headers: None,
+        extra_body: None,
         request_max_retries: None,
         stream_max_retries: None,
         stream_idle_timeout_ms: None,
@@ -425,6 +454,21 @@ fn matches_azure_responses_base_url(base_url: &str) -> bool {
 mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    #[test]
+    fn test_deserialize_extra_body() {
+        let toml = r#"
+name = "Anthropic"
+base_url = "https://api.anthropic.com/v1"
+extra_body = { thinking = { type = "enabled", budget_tokens = 1000 } }
+"#;
+        let provider: ModelProviderInfo = toml::from_str(toml).unwrap();
+        assert_eq!(
+            provider.extra_body,
+            Some(json!({"thinking": {"type": "enabled", "budget_tokens": 1000}}))
+        );
+    }
 
     #[test]
     fn test_deserialize_ollama_model_provider_toml() {
@@ -442,6 +486,7 @@ base_url = "http://localhost:11434/v1"
             query_params: None,
             http_headers: None,
             env_http_headers: None,
+        extra_body: None,
             request_max_retries: None,
             stream_max_retries: None,
             stream_idle_timeout_ms: None,
@@ -472,6 +517,7 @@ query_params = { api-version = "2025-04-01-preview" }
             }),
             http_headers: None,
             env_http_headers: None,
+        extra_body: None,
             request_max_retries: None,
             stream_max_retries: None,
             stream_idle_timeout_ms: None,
@@ -505,6 +551,7 @@ env_http_headers = { "X-Example-Env-Header" = "EXAMPLE_ENV_VAR" }
             env_http_headers: Some(maplit::hashmap! {
                 "X-Example-Env-Header".to_string() => "EXAMPLE_ENV_VAR".to_string(),
             }),
+            extra_body: None,
             request_max_retries: None,
             stream_max_retries: None,
             stream_idle_timeout_ms: None,
@@ -528,6 +575,7 @@ env_http_headers = { "X-Example-Env-Header" = "EXAMPLE_ENV_VAR" }
                 query_params: None,
                 http_headers: None,
                 env_http_headers: None,
+        extra_body: None,
                 request_max_retries: None,
                 stream_max_retries: None,
                 stream_idle_timeout_ms: None,
@@ -561,6 +609,7 @@ env_http_headers = { "X-Example-Env-Header" = "EXAMPLE_ENV_VAR" }
             query_params: None,
             http_headers: None,
             env_http_headers: None,
+        extra_body: None,
             request_max_retries: None,
             stream_max_retries: None,
             stream_idle_timeout_ms: None,

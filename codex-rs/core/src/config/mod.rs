@@ -2895,6 +2895,7 @@ model_verbosity = "high"
             experimental_bearer_token: None,
             query_params: None,
             http_headers: None,
+            extra_body: None,
             env_http_headers: None,
             request_max_retries: Some(4),
             stream_max_retries: Some(10),

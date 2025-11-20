@@ -27,6 +27,8 @@ use futures::Stream;
 use futures::StreamExt;
 use futures::TryStreamExt;
 use reqwest::StatusCode;
+use serde_json::Map;
+use serde_json::Value;
 use serde_json::json;
 use std::pin::Pin;
 use std::task::Context;
@@ -330,12 +332,23 @@ pub(crate) async fn stream_chat_completions(
     }
 
     let tools_json = create_tools_json_for_chat_completions_api(&prompt.tools)?;
-    let payload = json!({
-        "model": model_family.slug,
-        "messages": messages,
-        "stream": true,
-        "tools": tools_json,
-    });
+    let mut payload: Map<String, Value> = serde_json::Map::new();
+    payload.insert("model".to_string(), json!(model_family.slug));
+    payload.insert("messages".to_string(), json!(messages));
+    payload.insert("stream".to_string(), json!(true));
+    if !tools_json.is_empty() {
+        payload.insert("tools".to_string(), serde_json::Value::Array(tools_json));
+    }
+
+    if let Some(extra) = &provider.extra_body {
+        if let Some(extra_obj) = extra.as_object() {
+            for (k, v) in extra_obj.iter() {
+                payload.insert(k.clone(), v.clone());
+            }
+        }
+    }
+
+    let payload = Value::Object(payload);
 
     debug!(
         "POST to {}: {}",
@@ -519,6 +532,7 @@ async fn process_chat_sse<S>(
     let mut fn_call_state = FunctionCallState::default();
     let mut assistant_item: Option<ResponseItem> = None;
     let mut reasoning_item: Option<ResponseItem> = None;
+    let mut final_usage: Option<codex_protocol::protocol::TokenUsage> = None;
 
     loop {
         let start = std::time::Instant::now();
@@ -539,7 +553,7 @@ async fn process_chat_sse<S>(
                 let _ = tx_event
                     .send(Ok(ResponseEvent::Completed {
                         response_id: String::new(),
-                        token_usage: None,
+                        token_usage: final_usage,
                     }))
                     .await;
                 return;
@@ -570,7 +584,7 @@ async fn process_chat_sse<S>(
             let _ = tx_event
                 .send(Ok(ResponseEvent::Completed {
                     response_id: String::new(),
-                    token_usage: None,
+                    token_usage: final_usage,
                 }))
                 .await;
             return;
@@ -582,6 +596,38 @@ async fn process_chat_sse<S>(
             Err(_) => continue,
         };
         trace!("chat_completions received SSE chunk: {chunk:?}");
+
+        // Check for usage field (often sent in the final chunk)
+        if let Some(u) = chunk.get("usage") {
+            let prompt_tokens = u.get("prompt_tokens").and_then(|v| v.as_i64()).unwrap_or(0);
+            let completion_tokens = u
+                .get("completion_tokens")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let total_tokens = u.get("total_tokens").and_then(|v| v.as_i64()).unwrap_or(0);
+
+            if total_tokens > 0 {
+                let cached_tokens = u
+                    .get("prompt_tokens_details")
+                    .and_then(|d| d.get("cached_tokens"))
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+
+                let reasoning_tokens = u
+                    .get("completion_tokens_details")
+                    .and_then(|d| d.get("reasoning_tokens"))
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+
+                final_usage = Some(codex_protocol::protocol::TokenUsage {
+                    input_tokens: prompt_tokens,
+                    output_tokens: completion_tokens,
+                    total_tokens,
+                    cached_input_tokens: cached_tokens,
+                    reasoning_output_tokens: reasoning_tokens,
+                });
+            }
+        }
 
         let choice_opt = chunk.get("choices").and_then(|c| c.get(0));
 
@@ -710,18 +756,12 @@ async fn process_chat_sse<S>(
                     _ => {}
                 }
 
-                // Emit Completed regardless of reason so the agent can advance.
-                let _ = tx_event
-                    .send(Ok(ResponseEvent::Completed {
-                        response_id: String::new(),
-                        token_usage: None,
-                    }))
-                    .await;
-
                 // Prepare for potential next turn (should not happen in same stream).
                 // fn_call_state = FunctionCallState::default();
 
-                return; // End processing for this SSE stream.
+                // Do NOT return here; continue processing the stream to catch any trailing
+                // usage information (e.g. from OpenAI/xAI).
+                // return;
             }
         }
     }
